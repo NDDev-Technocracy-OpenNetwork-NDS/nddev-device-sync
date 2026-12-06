@@ -45,7 +45,7 @@ jobs:
               output.write(f"channel={channel}\n")
       - name: Prepare the source-root job
         id: setup
-        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@ea3848324ef742e989c85e48594fe49f6bc3adfb # v0.6.197
+        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@142ce870e362e0330cdd2f431e016c46faf8b76e # v0.6.200
         with:
           managed: false
           fetch-depth: 0
@@ -67,7 +67,7 @@ jobs:
           fi
       - name: Complete source-root qualification
         if: always()
-        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@ea3848324ef742e989c85e48594fe49f6bc3adfb # v0.6.197
+        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@142ce870e362e0330cdd2f431e016c46faf8b76e # v0.6.200
         with:
           status: ${{ job.status }}
           project-outcome: ${{ steps.project.outcome }}
@@ -78,7 +78,7 @@ jobs:
 
   merge-stops:
     if: github.event_name == 'pull_request'
-    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/merge-stops.yml@ea3848324ef742e989c85e48594fe49f6bc3adfb # v0.6.197
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/merge-stops.yml@142ce870e362e0330cdd2f431e016c46faf8b76e # v0.6.200
     with:
       hosted-runner: ubuntu-26.04
     permissions:

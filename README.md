@@ -26,7 +26,8 @@ nddev-device-sync/
   tools/         focused native integrations
   contracts/     source catalog, module and application schemas
   docs/          product, integration and development documentation
-  scripts/       source and contract tooling
+  automation/    standalone Rust source verifier and component dispatcher
+  scripts/       existing Cargo cache helper
 ```
 
 ```sh
@@ -35,6 +36,14 @@ cd nddev-device-sync
 just setup
 just check
 ```
+
+`just check` runs offline and build-free once `just setup` has fetched Cargo
+sources, the pinned Rust toolchain (`rust-toolchain.toml`) and prebuilt check
+tools declared in `.github/ci-tools.json` (`cargo-deny`, `cargo-shear`) are on
+`PATH`, and a source-matching `nds-source` verifier is installed in `.tools/`
+(via `just build-tools` on a build host or from the verified `nds-source-tool`
+CI artifact as described in [development](docs/development.md)). Use
+`just catalog-check` to run only `.tools/bin/nds-source check`.
 
 `just checkout` initializes the selected public source recursively.
 `just component <id> <recipe> ...` invokes a component's own justfile after checking
@@ -56,5 +65,7 @@ component and its consumers.
 ## License
 
 AGPL-3.0-only. See [LICENSE](LICENSE) and [TRADEMARKS.md](TRADEMARKS.md).
+The original Rust source tool under `automation/` is Apache-2.0; see its
+[license](automation/LICENSE) and [notice](automation/NOTICE).
 Part of [NDDev OpenNetwork](https://nddev.ai).
 [Release history](https://github.com/NDDev-Technocracy-OpenNetwork-NDS/nddev-device-sync/releases).

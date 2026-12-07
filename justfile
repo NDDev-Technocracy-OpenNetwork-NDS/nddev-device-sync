@@ -11,7 +11,7 @@ checkout:
 # Preserve argument boundaries; each component owns its checks and build logic.
 [positional-arguments]
 component id *args:
-    .venv/bin/python scripts/component.py "$@"
+    .tools/bin/nds-source component "$@"
 
 # Prepares the selected local Cargo cache bindings.
 cargo-cache-setup:
@@ -21,18 +21,44 @@ cargo-cache-setup:
 cargo-cache-check:
     python3 scripts/cargo-cache.py check
 
-# Checks owned source contracts and documentation without compilation.
-check: catalog-check documentation-check
+# Checks owned source contracts, Rust tooling sources and documentation without compilation.
+check: source-check catalog-check documentation-check
     just --fmt --check
+
+# Validates Rust source formatting, dependency policy and unused dependencies offline.
+source-check:
+    cd automation && cargo fmt --all -- --check
+    cd automation && cargo deny --frozen check licenses sources
+    cd automation && cargo shear --locked --offline
 
 # Validates the source catalog, Gitlinks and owned schemas.
 catalog-check:
-    .venv/bin/python scripts/check-contracts.py
+    .tools/bin/nds-source check
 
-# Exercises real Cargo fixtures and credential-free recursive source checkout.
+# Exercises compiled CLI acceptance, Clippy, Cargo cache fixtures and recursive public checkout.
 test:
-    .venv/bin/python -m unittest discover -s scripts -p 'test_*.py'
+    cd automation && cargo nextest run --locked --profile ci
+    # Binary-only package: the public contract is exercised through the CLI.
+    cd automation && CARGO_BUILD_WARNINGS=deny cargo clippy --locked --all-targets
+    python3 -m unittest discover -s scripts -p 'test_*.py'
     just public-checkout-check
+
+# Run only on an execution host; source machines use its verified artifact.
+build-tools:
+    cd automation && cargo run --locked --release -- --root .. install-tool
+
+# Runs the source root's complete quality contract and release build.
+verify: check test
+    cd automation && cargo build --locked --release
+
+# The full check publishes the exact executable and its source/binary receipt.
+source-artifact:
+    mkdir -p .nddev-reports/source-tool
+    cp .tools/bin/nds-source .nddev-reports/source-tool/
+    .tools/bin/nds-source source-info > .nddev-reports/source-tool/source-info.json
+    git rev-parse HEAD > .nddev-reports/source-tool/source-commit.txt
+    cp automation/LICENSE automation/NOTICE .nddev-reports/source-tool/
+    cd .nddev-reports/source-tool && sha256sum nds-source source-info.json source-commit.txt LICENSE NOTICE > SHA256SUMS
 
 # Check the product entry points without compiling components.
 documentation-check:
@@ -42,15 +68,11 @@ documentation-check:
     test -s docs/status.md
     test -s LICENSE
 
-# Isolated structural tooling; runtime repositories retain their own gates.
+# Download dependencies before the offline source check. This does not build.
 setup:
-    python3 -m venv .venv
-    .venv/bin/python -m pip install -r requirements-check.txt
+    cd automation && cargo fetch --locked
 
 # Requires initialized recursive source to match every selected Gitlink.
 [group("source")]
 public-checkout-check: checkout
-    .venv/bin/python scripts/check-contracts.py --initialized
-
-# Runs the source root's complete existing quality contract.
-verify: check test
+    .tools/bin/nds-source check --initialized

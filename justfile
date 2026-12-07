@@ -1,45 +1,53 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Lists the source-root commands.
 default:
     @just --list
 
 # Initialize the exact public source selection.
 checkout:
-    git submodule update --init --recursive --jobs 2
+    git -c credential.helper= -c protocol.file.allow=never submodule update --init --recursive --jobs 2
 
 # Preserve argument boundaries; each component owns its checks and build logic.
 [positional-arguments]
 component id *args:
     .tools/bin/nds-source component "$@"
 
+# Prepares the selected local Cargo cache bindings.
 cargo-cache-setup:
     python3 scripts/cargo-cache.py setup
 
+# Checks the existing Cargo cache bindings.
 cargo-cache-check:
     python3 scripts/cargo-cache.py check
 
+# Checks owned source contracts, Rust tooling sources and documentation without compilation.
 check: source-check catalog-check documentation-check
     just --fmt --check
 
+# Validates Rust source formatting, dependency policy and unused dependencies offline.
 source-check:
     cd automation && cargo fmt --all -- --check
     cd automation && cargo deny --frozen check licenses sources
     cd automation && cargo shear --locked --offline
 
+# Validates the source catalog, Gitlinks and owned schemas.
 catalog-check:
     .tools/bin/nds-source check
 
-# Tooling acceptance includes real Cargo compilation in isolated fixtures.
+# Exercises compiled CLI acceptance, Clippy, Cargo cache fixtures and recursive public checkout.
 test:
     cd automation && cargo nextest run --locked --profile ci
     # Binary-only package: the public contract is exercised through the CLI.
-    cd automation && cargo clippy --locked --all-targets -- -D warnings
+    cd automation && CARGO_BUILD_WARNINGS=deny cargo clippy --locked --all-targets
     python3 -m unittest discover -s scripts -p 'test_*.py'
+    just public-checkout-check
 
 # Run only on an execution host; source machines use its verified artifact.
 build-tools:
     cd automation && cargo run --locked --release -- --root .. install-tool
 
+# Runs the source root's complete quality contract and release build.
 verify: check test
     cd automation && cargo build --locked --release
 
@@ -63,3 +71,8 @@ documentation-check:
 # Download dependencies before the offline source check. This does not build.
 setup:
     cd automation && cargo fetch --locked
+
+# Requires initialized recursive source to match every selected Gitlink.
+[group("source")]
+public-checkout-check: checkout
+    .tools/bin/nds-source check --initialized

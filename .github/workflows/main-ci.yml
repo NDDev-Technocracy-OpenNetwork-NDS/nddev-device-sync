@@ -36,8 +36,12 @@ jobs:
 
           with Path("rust-toolchain.toml").open("rb") as source:
               channel = tomllib.load(source)["toolchain"]["channel"]
+          with Path("automation/rust-toolchain.toml").open("rb") as source:
+              automation_channel = tomllib.load(source)["toolchain"]["channel"]
           if not isinstance(channel, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", channel):
               raise ValueError("The source root requires an exact Rust release")
+          if automation_channel != channel:
+              raise ValueError("automation/rust-toolchain.toml must match rust-toolchain.toml")
           home = Path(os.environ["RUNNER_TEMP"]) / "nds-rustup"
           with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
               env.write(f"RUSTUP_HOME={home}\nRUSTUP_TOOLCHAIN={channel}\n")
@@ -45,40 +49,48 @@ jobs:
               output.write(f"channel={channel}\n")
       - name: Prepare the source-root job
         id: setup
-        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@ea3848324ef742e989c85e48594fe49f6bc3adfb # v0.6.197
+        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@7c5636f1c9f4a4b1436468a26df7c626e2a93d75 # v0.6.209
         with:
           managed: false
           fetch-depth: 0
           python-version: '3.15.2'
           rust-version: ${{ steps.fixture-toolchain.outputs.channel }}
           rust-components: rustfmt,clippy
+          tool-assets: .github/ci-tools.json
+          working-directory: automation
+          reports: automation/target/nextest/ci/junit.xml
       - name: Check the source root and real tooling behavior
         id: project
         env:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          just setup
+          just setup build-tools
           if [ "$EVENT" = pull_request ]; then
             just check
             just test
           else
             just verify
           fi
+          just source-artifact
       - name: Complete source-root qualification
         if: always()
-        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@ea3848324ef742e989c85e48594fe49f6bc3adfb # v0.6.197
+        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@7c5636f1c9f4a4b1436468a26df7c626e2a93d75 # v0.6.209
         with:
           status: ${{ job.status }}
           project-outcome: ${{ steps.project.outcome }}
           task: ${{ github.event_name == 'pull_request' && 'short check' || 'full check' }}
           task-type: test
           name: quality
+          artifact: .nddev-reports/source-tool
+          artifact-name: nds-source-tool
+          artifact-days: '7'
+          reports: automation/target/nextest/ci/junit.xml
           read-token: ${{ steps.setup.outputs.read-token }}
 
   merge-stops:
     if: github.event_name == 'pull_request'
-    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/merge-stops.yml@ea3848324ef742e989c85e48594fe49f6bc3adfb # v0.6.197
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/merge-stops.yml@7c5636f1c9f4a4b1436468a26df7c626e2a93d75 # v0.6.209
     with:
       hosted-runner: ubuntu-26.04
     permissions:

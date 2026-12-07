@@ -33,11 +33,17 @@ nddev-device-sync/
 ```sh
 git clone --recurse-submodules https://github.com/NDDev-Technocracy-OpenNetwork-NDS/nddev-device-sync.git
 cd nddev-device-sync
+just setup
 just check
 ```
 
-Prepare the source verifier from a checked execution-host artifact as described
-in [development](docs/development.md). The source check never builds it.
+`just check` runs offline and build-free once `just setup` has fetched Cargo
+sources, the pinned Rust toolchain (`rust-toolchain.toml`) and prebuilt check
+tools declared in `.github/ci-tools.json` (`cargo-deny`, `cargo-shear`) are on
+`PATH`, and a source-matching `nds-source` verifier is installed in `.tools/`
+(via `just build-tools` on a build host or from the verified `nds-source-tool`
+CI artifact as described in [development](docs/development.md)). Use
+`just catalog-check` to run only `.tools/bin/nds-source check`.
 
 `just checkout` initializes the selected public source recursively.
 `just component <id> <recipe> ...` invokes a component's own justfile after checking

@@ -553,3 +553,200 @@ fn main() {
         })
         .expect("Cargo must report the real probe artifact")
 }
+
+fn git_commit(repo: &Path, message: &str) -> String {
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            message,
+        ],
+    );
+    git(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+#[test]
+fn initialized_check_requires_exact_recursive_submodules() {
+    let uninitialized = Fixture::new();
+    uninitialized.accepts(&["check"]);
+    uninitialized.refuses(&["check", "--initialized"]);
+
+    let sandbox = tempfile::Builder::new()
+        .prefix("nds-source-recursive-")
+        .tempdir()
+        .unwrap();
+    let nested_origin = sandbox.path().join("nested-origin");
+    fs::create_dir(&nested_origin).unwrap();
+    git(&nested_origin, &["init", "--quiet", "--template="]);
+    fs::write(nested_origin.join("README.md"), "nested\n").unwrap();
+    git(&nested_origin, &["add", "README.md"]);
+    let nested_head = git_commit(&nested_origin, "nested");
+
+    let core_origin = sandbox.path().join("core-origin");
+    fs::create_dir(&core_origin).unwrap();
+    git(&core_origin, &["init", "--quiet", "--template="]);
+    fs::write(core_origin.join("README.md"), "core\n").unwrap();
+    git(&core_origin, &["add", "README.md"]);
+    git(
+        &core_origin,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--quiet",
+            nested_origin.to_str().unwrap(),
+            "nested",
+        ],
+    );
+    let core_head = git_commit(&core_origin, "core");
+
+    let root = sandbox.path().join("root");
+    fs::create_dir(&root).unwrap();
+    copy_inputs(&source().join("automation"), &root.join("automation"));
+    fs::create_dir(root.join("contracts")).unwrap();
+    for name in [
+        "module-catalog.schema.json",
+        "module-manifest.json",
+        "app-release.schema.json",
+    ] {
+        fs::copy(
+            source().join("contracts").join(name),
+            root.join("contracts").join(name),
+        )
+        .unwrap();
+    }
+    let catalog = json!({
+        "$schema": "module-catalog.schema.json",
+        "catalog_version": 4,
+        "product": "nddev-device-sync",
+        "license": "AGPL-3.0-only",
+        "organization": "NDDev-Technocracy-OpenNetwork-NDS",
+        "channel": "alpha",
+        "components": [
+            {
+                "id": "core",
+                "repository": "nddev-device-sync-core",
+                "kind": "shared-core",
+                "status": "alpha",
+                "platforms": ["all"],
+                "path": "modules/core",
+                "visibility": "public"
+            }
+        ]
+    });
+    fs::write(
+        root.join("contracts/module-catalog.json"),
+        serde_json::to_vec(&catalog).unwrap(),
+    )
+    .unwrap();
+    git(&root, &["init", "--quiet", "--template="]);
+    git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--quiet",
+            core_origin.to_str().unwrap(),
+            "modules/core",
+        ],
+    );
+    git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+        ],
+    );
+    fs::write(
+        root.join(".gitmodules"),
+        "[submodule \"modules/core\"]\npath = modules/core\nurl = https://github.com/NDDev-Technocracy-OpenNetwork-NDS/nddev-device-sync-core.git\n",
+    )
+    .unwrap();
+
+    let run = |args: &[&str]| -> Output {
+        let mut command = Command::new(executable());
+        command
+            .arg("--root")
+            .arg(&root)
+            .current_dir(&root)
+            .args(args);
+        isolated(&mut command);
+        command.output().unwrap()
+    };
+
+    successful(run(&["check", "--initialized"]));
+
+    // Drifted nested recursive submodule (+ prefix) must be refused.
+    let nested_child = root.join("modules/core/nested");
+    fs::write(nested_child.join("drift.txt"), "drift\n").unwrap();
+    git(&nested_child, &["add", "drift.txt"]);
+    let _ = git_commit(&nested_child, "drift");
+    assert!(!run(&["check", "--initialized"]).status.success());
+    git(&nested_child, &["reset", "--hard", "--quiet", &nested_head]);
+    successful(run(&["check", "--initialized"]));
+
+    // Uninitialized nested recursive submodule (- prefix) must be refused.
+    let core_child = root.join("modules/core");
+    git(
+        &core_child,
+        &["submodule", "deinit", "-f", "--quiet", "nested"],
+    );
+    assert!(!run(&["check", "--initialized"]).status.success());
+    git(
+        &core_child,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+            "--quiet",
+            "nested",
+        ],
+    );
+    successful(run(&["check", "--initialized"]));
+
+    // Drifted top-level submodule (+ prefix) must be refused.
+    fs::write(core_child.join("drift.txt"), "drift\n").unwrap();
+    git(&core_child, &["add", "drift.txt"]);
+    let _ = git_commit(&core_child, "drift");
+    assert!(!run(&["check", "--initialized"]).status.success());
+    git(&core_child, &["reset", "--hard", "--quiet", &core_head]);
+    successful(run(&["check", "--initialized"]));
+
+    // Unmerged/conflicted Gitlink in index (stage != 0 / U prefix) must be refused.
+    let mut index_info = isolated(Command::new("git").current_dir(&root))
+        .args(["update-index", "--index-info"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    index_info
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            format!(
+                "160000 {core_head} 1\tmodules/core\n160000 {core_head} 2\tmodules/core\n160000 {nested_head} 3\tmodules/core\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    successful(index_info.wait_with_output().unwrap());
+    assert!(!run(&["check", "--initialized"]).status.success());
+}

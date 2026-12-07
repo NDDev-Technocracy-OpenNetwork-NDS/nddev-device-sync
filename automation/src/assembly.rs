@@ -14,6 +14,14 @@ pub(crate) struct Assembly {
     links: BTreeMap<String, String>,
 }
 
+fn valid_commit(commit: &str) -> bool {
+    commit.len() == 40
+        && commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && !commit.bytes().all(|b| b == b'0')
+}
+
 impl Assembly {
     pub(crate) async fn read(root: &Path, catalog: &Catalog) -> Result<Self> {
         if !fs::symlink_metadata(root.join(".gitmodules"))?.is_file() {
@@ -72,12 +80,7 @@ impl Assembly {
                 ));
             }
             if mode == "160000" {
-                if commit.len() != 40
-                    || !commit
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                    || commit.bytes().all(|b| b == b'0')
-                {
+                if !valid_commit(commit) {
                     return Err(Error::Contract("submodule has no exact Git commit"));
                 }
                 if links
@@ -102,6 +105,44 @@ impl Assembly {
         Ok(Self { links })
     }
 
+    pub(crate) async fn verify_initialized(&self, root: &Path) -> Result<()> {
+        let status = process::git(root, ["submodule", "status", "--recursive"]).await?;
+        let mut top_level = BTreeSet::new();
+        for line in status.lines() {
+            if line.is_empty() {
+                continue;
+            }
+            let mut chars = line.chars();
+            let prefix = chars.next().ok_or(Error::Git)?;
+            if prefix != ' ' {
+                return Err(Error::Contract(
+                    "recursive source checkout is uninitialized, conflicted or differs from the index",
+                ));
+            }
+            let mut parts = chars.as_str().split_whitespace();
+            let (Some(commit), Some(path)) = (parts.next(), parts.next()) else {
+                return Err(Error::Git);
+            };
+            if !valid_commit(commit) {
+                return Err(Error::Contract("submodule has no exact Git commit"));
+            }
+            if let Some(expected) = self.links.get(path) {
+                if commit != expected {
+                    return Err(Error::Contract(
+                        "recursive source checkout is uninitialized, conflicted or differs from the index",
+                    ));
+                }
+                top_level.insert(path.to_owned());
+            }
+        }
+        if top_level.len() != self.links.len() {
+            return Err(Error::Contract(
+                "recursive source checkout is uninitialized, conflicted or differs from the index",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn select(
         &self,
         root: &Path,
@@ -115,8 +156,17 @@ impl Assembly {
             .ok_or(Error::Contract("select a public catalog component"))?;
         let child = root.join(&item.path);
         for path in [&child, child.parent().ok_or(Error::Git)?] {
-            if fs::symlink_metadata(path)?.file_type().is_symlink() {
-                return Err(Error::Contract("component path is redirected"));
+            match fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(Error::Contract("component path is redirected"));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(Error::Contract(
+                        "initialize the selected public submodule with just checkout",
+                    ));
+                }
+                Err(error) => return Err(error.into()),
             }
         }
         if !child.join(".git").exists() {
@@ -149,7 +199,7 @@ impl Assembly {
                 "component HEAD differs from the selected Gitlink",
             ));
         }
-        if !child.join("justfile").is_file() {
+        if !fs::symlink_metadata(child.join("justfile")).is_ok_and(|m| m.is_file()) {
             return Err(Error::Contract(
                 "this source-only component has no just recipes",
             ));

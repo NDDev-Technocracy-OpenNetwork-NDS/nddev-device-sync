@@ -9,13 +9,14 @@ mod process;
 use error::{Error, Result};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-const HELP: &str = "nds-source [--root DIRECTORY] check [--app-release FILE] [--development-http] [DESCRIPTOR ...]\nnds-source [--root DIRECTORY] component ID [JUST ARGUMENTS ...]\nnds-source [--root DIRECTORY] install-tool\nnds-source source-info";
+const HELP: &str = "nds-source [--root DIRECTORY] check [--initialized] [--app-release FILE] [--development-http] [DESCRIPTOR ...]\nnds-source [--root DIRECTORY] component ID [JUST ARGUMENTS ...]\nnds-source [--root DIRECTORY] install-tool\nnds-source source-info";
 
 enum Action {
     Check {
         descriptors: Vec<PathBuf>,
         application: Option<PathBuf>,
         development_http: bool,
+        initialized: bool,
     },
     Component {
         id: String,
@@ -50,6 +51,7 @@ fn parse() -> Result<(PathBuf, Action)> {
             let mut descriptors = Vec::new();
             let mut application = None;
             let mut development_http = false;
+            let mut initialized = false;
             let mut positional = false;
             while let Some(arg) = args.next() {
                 if positional {
@@ -58,6 +60,7 @@ fn parse() -> Result<(PathBuf, Action)> {
                 }
                 match arg.to_str() {
                     Some("--") => positional = true,
+                    Some("--initialized") => initialized = true,
                     Some("--app-release") if application.is_none() => {
                         application = Some(PathBuf::from(args.next().ok_or(Error::Usage)?))
                     }
@@ -71,6 +74,7 @@ fn parse() -> Result<(PathBuf, Action)> {
                 descriptors,
                 application,
                 development_http,
+                initialized,
             }
         }
         _ => return Err(Error::Usage),
@@ -110,7 +114,11 @@ async fn run() -> Result<i32> {
             descriptors,
             application,
             development_http,
+            initialized,
         } => {
+            if initialized {
+                assembly.verify_initialized(&root).await?;
+            }
             if let Some(path) = application {
                 contracts.application(json::load(&path)?, &catalog, development_http)?;
             }

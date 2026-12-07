@@ -6,14 +6,19 @@ dependencies and acceptance commands.
 ```sh
 git clone --recurse-submodules https://github.com/NDDev-Technocracy-OpenNetwork-NDS/nddev-device-sync.git
 cd nddev-device-sync
+just setup
 just check
 ```
 
 `just check` validates the Rust source, catalog, schemas, exact Gitlinks and
 documentation without compilation or network access. It requires the pinned
-Rust tools and a verifier prepared from these exact sources. On an execution
+Rust toolchain (`rust-toolchain.toml`), the prebuilt check tools declared in
+`.github/ci-tools.json` (`cargo-deny` and `cargo-shear`, plus `cargo-nextest`
+for `just test`), fetched Cargo sources (`just setup`, which downloads crates
+without compiling), and a source-matching verifier in `.tools/`. On an execution
 host, run `just setup build-tools` once; `setup` downloads dependencies and
 `build-tools` compiles and installs the verifier in this checkout's `.tools/`.
+Use `just catalog-check` when only `.tools/bin/nds-source check` is needed.
 
 A source machine takes `nds-source-tool` from the successful full CI run of the
 selected source commit. Check that the run belongs to this repository and commit,
@@ -24,10 +29,10 @@ verifier refuses changed inputs, and installation preserves unrelated files.
 The artifact includes the executable, source/binary receipt and license notices.
 
 `just test` exercises the compiled CLI through actual Git and just, plus the
-existing isolated Cargo cache fixtures. `just verify` also builds the release
-tool. These commands require an execution host with the pinned compiler, Python
-and just; they never run on a source-only machine. CI also verifies recursive
-public checkout. Component runtime acceptance stays with its owning repository.
+existing isolated Cargo cache fixtures and recursive public checkout. `just verify`
+also builds the release tool. These commands require an execution host with the
+pinned compiler, Python and just; they never run on a source-only machine.
+Component runtime acceptance stays with its owning repository.
 
 ## Working with components
 
@@ -84,9 +89,11 @@ contracts. See the component README before regenerating a prepared lock.
 
 The existing `main-ci` entry point runs pull request checks and full development
 verification through the shared execution frame. Both retain actual Cargo-cache
-fixtures and recursive public source checkout. `just test` includes that checkout
+fixtures and recursive public source checkout. `just test` includes
+`just public-checkout-check`, which runs `.tools/bin/nds-source check --initialized`
 and refuses uninitialized, conflicted or changed recursive Gitlinks;
 `just check` remains build-free and does not initialize components. `just verify`
-runs the complete root contract. Main adoption reuses the verified development
-source under its release owner's contract; component runtime acceptance remains
-separate.
+runs the complete root contract and release build, and publishes the verified
+`nds-source-tool` artifact on full runs. Main adoption reuses the verified
+development source under its release owner's contract; component runtime
+acceptance remains separate.
